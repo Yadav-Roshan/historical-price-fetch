@@ -186,9 +186,17 @@ def fetch_prices_for_company(
     return results
 
 
-def build_yahoo_link(symbol: str) -> str:
-    """Build a Yahoo Finance URL for manual verification."""
-    return f"https://finance.yahoo.com/quote/{symbol}/history/"
+def build_yahoo_link(symbol: str, target_date: date | None = None) -> str:
+    """Build a Yahoo Finance URL for manual verification, optionally around a specific date."""
+    if target_date is None:
+        return f"https://finance.yahoo.com/quote/{symbol}/history/"
+    import calendar
+    # Show a 5-day window around the target date
+    d1 = target_date - timedelta(days=2)
+    d2 = target_date + timedelta(days=3)
+    p1 = int(calendar.timegm(d1.timetuple()))
+    p2 = int(calendar.timegm(d2.timetuple()))
+    return f"https://finance.yahoo.com/quote/{symbol}/history/?period1={p1}&period2={p2}"
 
 
 def read_ticker_mapping(filepath: str) -> list[dict]:
@@ -248,7 +256,9 @@ def main():
             "actual_date_1m": "", "actual_date_6m": "", "actual_date_12m": "",
             "notes": "",
             "row_status": "",
-            "yf_link": "",
+            "yf_link_1m": "",
+            "yf_link_6m": "",
+            "yf_link_12m": "",
         }
 
         # --- Skip: ticker not found on either exchange ---
@@ -330,8 +340,7 @@ def main():
                 yf_symbol = yf_symbol_bo
                 exchange = "BSE"
 
-        # Yahoo Finance link for verification
-        row["yf_link"] = build_yahoo_link(yf_symbol)
+        # Yahoo Finance links for verification (one per date point)
 
         # Fill results
         filled_count = 0
@@ -348,6 +357,7 @@ def main():
                 row[price_col] = p["price"]
                 row[source_col] = exchange
                 row[date_col] = str(p["date"]) if p["date"] else ""
+                row[f"yf_link_{key}"] = build_yahoo_link(yf_symbol, p["date"])
                 filled_count += 1
                 logger.info(f"  {label}: ₹{p['price']} ({exchange}, {p['date']})")
             elif p.get("error") == "future":
@@ -440,7 +450,7 @@ def _write_output(filepath: str, results: list[dict]):
         "Source (1M)", "Source (6M)", "Source (12M)",
         "Actual Date (1M)", "Actual Date (6M)", "Actual Date (12M)",
         "NSE Symbol", "BSE Symbol", "Yahoo Finance Name",
-        "Verification Link", "Notes",
+        "Verify 1M", "Verify 6M", "Verify 12M", "Notes",
     ]
 
     header_font = Font(bold=True, color="FFFFFF", size=10)
@@ -462,7 +472,9 @@ def _write_output(filepath: str, results: list[dict]):
 
     # Write data rows
     for row_idx, r in enumerate(results, 2):
-        yf_link = r.get("yf_link", "")
+        link_1m = r.get("yf_link_1m", "")
+        link_6m = r.get("yf_link_6m", "")
+        link_12m = r.get("yf_link_12m", "")
 
         values = [
             r["name"], r["listed_date"], r["original_ticker"],
@@ -473,7 +485,9 @@ def _write_output(filepath: str, results: list[dict]):
             r["actual_date_1m"], r["actual_date_6m"], r["actual_date_12m"],
             r["nse_symbol"], r["bse_symbol"],
             r.get("yahoo_name", ""),
-            "View on Yahoo Finance" if yf_link else "",
+            "Verify" if link_1m else "",
+            "Verify" if link_6m else "",
+            "Verify" if link_12m else "",
             r["notes"],
         ]
 
@@ -486,14 +500,15 @@ def _write_output(filepath: str, results: list[dict]):
             if row_fill:
                 cell.fill = row_fill
 
-        # Add hyperlink for verification link column (col 16)
-        if yf_link:
-            link_cell = ws.cell(row=row_idx, column=16)
-            link_cell.hyperlink = yf_link
-            link_cell.font = link_font
+        # Add hyperlinks for the 3 verification link columns (cols 16, 17, 18)
+        for col_num, link in [(16, link_1m), (17, link_6m), (18, link_12m)]:
+            if link:
+                cell = ws.cell(row=row_idx, column=col_num)
+                cell.hyperlink = link
+                cell.font = link_font
 
     # Column widths
-    widths = [40, 12, 14, 16, 16, 16, 8, 8, 8, 12, 12, 12, 14, 14, 35, 25, 70]
+    widths = [40, 12, 14, 16, 16, 16, 8, 8, 8, 12, 12, 12, 14, 14, 35, 10, 10, 10, 70]
     for i, w in enumerate(widths, 1):
         ws.column_dimensions[openpyxl.utils.get_column_letter(i)].width = w
 
